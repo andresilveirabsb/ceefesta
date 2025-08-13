@@ -1,0 +1,18 @@
+{
+  "urlScript": "https://script.google.com/macros/s/AKfycbwI6rcxSudSDEpqEj1vztC_fePFuOWoFghaqqQh1pd6pCz7MGHb9ndY2sfxVnz87ZxW/exec",
+  "vagasPorTurno": 4,
+  "turnos": [
+    { "id": "t1", "rotulo": "14:00–19:00" },
+    { "id": "t2", "rotulo": "16:30–21:30" }
+  ],
+  "barracas": [
+    { "id": "cachorro-quente", "nome": "Cachorro-quente", "cor": "#ef4444" },
+    { "id": "milho", "nome": "Milho", "cor": "#22c55e" },
+    { "id": "pamonha", "nome": "Pamonha", "cor": "#f59e0b" },
+    { "id": "canjica", "nome": "Canjica", "cor": "#06b6d4" },
+    { "id": "bolo", "nome": "Bolo", "cor": "#a855f7" },
+    { "id": "pastel", "nome": "Pastel", "cor": "#eab308" },
+    { "id": "brinquedoteca", "nome": "Brinquedoteca", "cor": "#3b82f6" },
+    { "id": "refrigerante", "nome": "Refrigerante", "cor": "#10b981" }
+  ]
+}

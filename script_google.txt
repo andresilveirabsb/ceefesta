@@ -1,0 +1,315 @@
+const CONFIG = {
+  vagasPorTurno: 4,
+  turnos: [
+    { id: 't1', rotulo: '14:00–19:00' },
+    { id: 't2', rotulo: '16:30–21:30' }
+  ],
+  // Use o ID da sua planilha
+  planilhaId: '1WT4oI6wVsQsT99-QBXvpGXe69ufpDaKqI6ZIZD8F_uk',
+  abaCadastros: 'cadastros',
+  abaBloqueios: 'bloqueios'
+};
+
+// Função GET para leitura (resumo e listarCadastros)
+function doGet(e) {
+  const params = e.parameter;
+  const acao = params.function;
+
+  if (acao === 'resumo') {
+    return ContentService.createTextOutput(JSON.stringify(gerarResumo())).setMimeType(ContentService.MimeType.JSON);
+  } else if (acao === 'listarCadastros') {
+    return ContentService.createTextOutput(JSON.stringify(listarCadastros())).setMimeType(ContentService.MimeType.JSON);
+  } else {
+    return ContentService.createTextOutput(JSON.stringify({ erro: 'Função GET não encontrada' })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+// Função POST para ações (bloquear, liberar, salvar, excluir)
+function doPost(e) {
+  try {
+    const dados = JSON.parse(e.postData.contents);
+    const acao = dados.acao;
+
+    if (acao === 'bloquear') {
+      return ContentService.createTextOutput(JSON.stringify(bloquearVaga(dados))).setMimeType(ContentService.MimeType.JSON);
+    } else if (acao === 'liberar') {
+      return ContentService.createTextOutput(JSON.stringify(liberarVaga(dados))).setMimeType(ContentService.MimeType.JSON);
+    } else if (acao === 'salvar') {
+      return ContentService.createTextOutput(JSON.stringify(salvarCadastro(dados))).setMimeType(ContentService.MimeType.JSON);
+    } else if (acao === 'excluir') {
+      return ContentService.createTextOutput(JSON.stringify(excluirCadastro(dados))).setMimeType(ContentService.MimeType.JSON);
+    } else {
+      return ContentService.createTextOutput(JSON.stringify({ erro: 'Função POST não encontrada' })).setMimeType(ContentService.MimeType.JSON);
+    }
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ erro: 'Erro no processamento: ' + err.message })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function obterPlanilha() {
+  return SpreadsheetApp.openById(CONFIG.planilhaId);
+}
+
+// Retorna resumo de vagas e ocupantes por barraca e turno
+function gerarResumo() {
+  const planilha = obterPlanilha();
+  const aba = planilha.getSheetByName(CONFIG.abaCadastros);
+  if (!aba) return {};
+
+  const dados = aba.getDataRange().getValues();
+  const cabecalho = dados.shift();
+
+  const idxBarraca = cabecalho.indexOf('barracaId');
+  const idxTurno = cabecalho.indexOf('turnoId');
+  const idxNome = cabecalho.indexOf('nome');
+
+  const resumo = {};
+  for (const b of CONFIG.turnos) {
+    for (const barraca of getBarracas()) {
+      if (!resumo[barraca.id]) resumo[barraca.id] = {};
+      resumo[barraca.id][b.id] = { restantes: CONFIG.vagasPorTurno, ocupantes: [] };
+    }
+  }
+
+  for (const linha of dados) {
+    const barracaId = linha[idxBarraca];
+    const turnoId = linha[idxTurno];
+    const nome = linha[idxNome];
+    if (resumo[barracaId] && resumo[barracaId][turnoId]) {
+      resumo[barracaId][turnoId].ocupantes.push(nome);
+      resumo[barracaId][turnoId].restantes -= 1;
+    }
+  }
+  return resumo;
+}
+
+function getBarracas() {
+  return [
+    { id: 'cachorro-quente', nome: 'Cachorro-quente', cor: '#ef4444' },
+    { id: 'milho', nome: 'Milho', cor: '#22c55e' },
+    { id: 'pamonha', nome: 'Pamonha', cor: '#f59e0b' },
+    { id: 'canjica', nome: 'Canjica', cor: '#06b6d4' },
+    { id: 'bolo', nome: 'Bolo', cor: '#a855f7' },
+    { id: 'pastel', nome: 'Pastel', cor: '#eab308' },
+    { id: 'brinquedoteca', nome: 'Brinquedoteca', cor: '#3b82f6' },
+    { id: 'refrigerante', nome: 'Refrigerante', cor: '#10b981' }
+  ];
+}
+
+// Lista todos os cadastros
+function listarCadastros() {
+  const planilha = obterPlanilha();
+  const aba = planilha.getSheetByName(CONFIG.abaCadastros);
+  if (!aba) return [];
+
+  const dados = aba.getDataRange().getValues();
+  const cabecalho = dados.shift();
+
+  const idx = {};
+  cabecalho.forEach((v, i) => idx[v] = i);
+
+  return dados.map(linha => ({
+    id: linha[idx['id']],
+    nome: linha[idx['nome']],
+    atendimento: linha[idx['atendimento']],
+    turma: linha[idx['turma']],
+    barracaId: linha[idx['barracaId']],
+    turnoId: linha[idx['turnoId']],
+    criadoEm: linha[idx['criadoEm']]
+  }));
+}
+
+// Bloqueia uma vaga, criando uma reserva temporária
+function bloquearVaga(dados) {
+  const { clienteId, barracaId, turnoId, vagasPorTurno } = dados;
+  if (!clienteId || !barracaId || !turnoId) return { ok: false, mensagem: 'Dados incompletos para bloquear vaga' };
+
+  const planilha = obterPlanilha();
+  const abaCadastros = planilha.getSheetByName(CONFIG.abaCadastros);
+  const abaBloqueios = planilha.getSheetByName(CONFIG.abaBloqueios);
+
+  if (!abaCadastros || !abaBloqueios) return { ok: false, mensagem: 'Abas da planilha não configuradas corretamente' };
+
+  // Limpar bloqueios expirados
+  limparBloqueiosExpirados();
+
+  // Contar ocupações existentes
+  const cadastros = abaCadastros.getDataRange().getValues();
+  const cabecalhoCad = cadastros.shift();
+  const idxBarraca = cabecalhoCad.indexOf('barracaId');
+  const idxTurno = cabecalhoCad.indexOf('turnoId');
+
+  let countOcupados = 0;
+  for (const linha of cadastros) {
+    if (linha[idxBarraca] === barracaId && linha[idxTurno] === turnoId) {
+      countOcupados++;
+    }
+  }
+
+  // Contar bloqueios ativos
+  const bloqueios = abaBloqueios.getDataRange().getValues();
+  const cabecalhoBloq = bloqueios.shift();
+  const idxBarracaBloq = cabecalhoBloq.indexOf('barracaId');
+  const idxTurnoBloq = cabecalhoBloq.indexOf('turnoId');
+  const idxExpiraEm = cabecalhoBloq.indexOf('expiraEm');
+
+  const agora = new Date();
+  let countBloqueiosAtivos = 0;
+  for (const linha of bloqueios) {
+    const expira = new Date(linha[idxExpiraEm]);
+    if (linha[idxBarracaBloq] === barracaId && linha[idxTurnoBloq] === turnoId && expira > agora) {
+      countBloqueiosAtivos++;
+    }
+  }
+
+  if (countOcupados + countBloqueiosAtivos >= vagasPorTurno) {
+    return { ok: false, mensagem: 'Não há vagas disponíveis neste turno.' };
+  }
+
+  // Criar bloqueio
+  const chave = Utilities.getUuid();
+  const expiraEm = new Date(Date.now() + 90 * 1000); // reserva por 90 segundos
+  abaBloqueios.appendRow([chave, clienteId, barracaId, turnoId, expiraEm]);
+
+  return { ok: true, chave, ttl: 90 };
+}
+
+function limparBloqueiosExpirados() {
+  const planilha = obterPlanilha();
+  const abaBloqueios = planilha.getSheetByName(CONFIG.abaBloqueios);
+  if (!abaBloqueios) return;
+
+  const dados = abaBloqueios.getDataRange().getValues();
+  if (dados.length <= 1) return; // sem dados
+
+  const cabecalho = dados.shift();
+  const idxExpiraEm = cabecalho.indexOf('expiraEm');
+
+  const agora = new Date();
+
+  // Filtrar bloqueios ativos
+  const ativos = dados.filter(linha => {
+    const expira = new Date(linha[idxExpiraEm]);
+    return expira > agora;
+  });
+
+  // Reescrever a aba
+  abaBloqueios.clearContents();
+  abaBloqueios.appendRow(cabecalho);
+  if (ativos.length > 0) {
+    abaBloqueios.getRange(2, 1, ativos.length, ativos[0].length).setValues(ativos);
+  }
+}
+
+// Libera uma reserva (bloqueio) antes do timeout
+function liberarVaga(dados) {
+  const { bloqueioChave, clienteId } = dados;
+  if (!bloqueioChave || !clienteId) return { ok: false, mensagem: 'Dados incompletos para liberar vaga' };
+
+  const planilha = obterPlanilha();
+  const abaBloqueios = planilha.getSheetByName(CONFIG.abaBloqueios);
+  if (!abaBloqueios) return { ok: false, mensagem: 'Aba de bloqueios não configurada' };
+
+  const dadosBloq = abaBloqueios.getDataRange().getValues();
+  if (dadosBloq.length <= 1) return { ok: false, mensagem: 'Sem bloqueios para liberar' };
+
+  const cabecalho = dadosBloq.shift();
+  const idxChave = cabecalho.indexOf('chave');
+  const idxClienteId = cabecalho.indexOf('clienteId');
+
+  // Filtrar bloqueios diferentes do que será liberado
+  const restantes = dadosBloq.filter(linha => !(linha[idxChave] === bloqueioChave && linha[idxClienteId] === clienteId));
+
+  // Reescrever aba
+  abaBloqueios.clearContents();
+  abaBloqueios.appendRow(cabecalho);
+  if (restantes.length > 0) {
+    abaBloqueios.getRange(2, 1, restantes.length, restantes[0].length).setValues(restantes);
+  }
+  return { ok: true };
+}
+
+// Salvar cadastro definitivo, eliminando bloqueio
+function salvarCadastro(dados) {
+  const { bloqueioChave, clienteId, nome, atendimento, turma, barracaId, turnoId } = dados;
+  if (!bloqueioChave || !clienteId || !nome || !barracaId || !turnoId) {
+    return { ok: false, mensagem: 'Dados incompletos para salvar cadastro' };
+  }
+
+  const planilha = obterPlanilha();
+  const abaCadastros = planilha.getSheetByName(CONFIG.abaCadastros);
+  const abaBloqueios = planilha.getSheetByName(CONFIG.abaBloqueios);
+  if (!abaCadastros || !abaBloqueios) return { ok: false, mensagem: 'Abas não configuradas' };
+
+  limparBloqueiosExpirados();
+
+  // Validar bloqueio
+  const bloqueios = abaBloqueios.getDataRange().getValues();
+  if (bloqueios.length <= 1) return { ok: false, mensagem: 'Reserva não encontrada' };
+
+  const cabecalhoBloq = bloqueios.shift();
+  const idxChave = cabecalhoBloq.indexOf('chave');
+  const idxClienteId = cabecalhoBloq.indexOf('clienteId');
+  const idxBarracaId = cabecalhoBloq.indexOf('barracaId');
+  const idxTurnoId = cabecalhoBloq.indexOf('turnoId');
+  const idxExpira = cabecalhoBloq.indexOf('expiraEm');
+
+  const agora = new Date();
+
+  const bloqueioValido = bloqueios.find(b => 
+    b[idxChave] === bloqueioChave && 
+    b[idxClienteId] === clienteId &&
+    b[idxBarracaId] === barracaId &&
+    b[idxTurnoId] === turnoId &&
+    new Date(b[idxExpira]) > agora
+  );
+
+  if (!bloqueioValido) return { ok: false, mensagem: 'Reserva inválida ou expirada' };
+
+  // Salvar cadastro
+  const idNovo = Utilities.getUuid();
+  const criadoEm = new Date();
+
+  // Se a aba não tem cabeçalho, criar
+  if (abaCadastros.getLastRow() === 0) {
+    abaCadastros.appendRow(['id', 'nome', 'atendimento', 'turma', 'barracaId', 'turnoId', 'clienteId', 'criadoEm']);
+  }
+
+  abaCadastros.appendRow([idNovo, nome, atendimento, turma, barracaId, turnoId, clienteId, criadoEm]);
+
+  // Remover bloqueio
+  const novosBloqueios = bloqueios.filter(b => b[idxChave] !== bloqueioChave);
+  abaBloqueios.clearContents();
+  abaBloqueios.appendRow(cabecalhoBloq);
+  if (novosBloqueios.length > 0) {
+    abaBloqueios.getRange(2, 1, novosBloqueios.length, novosBloqueios[0].length).setValues(novosBloqueios);
+  }
+
+  return { ok: true };
+}
+
+// Excluir cadastro pelo ID
+function excluirCadastro(dados) {
+  const { id } = dados;
+  if (!id) return { ok: false, mensagem: 'ID não informado para exclusão' };
+
+  const planilha = obterPlanilha();
+  const abaCadastros = planilha.getSheetByName(CONFIG.abaCadastros);
+  if (!abaCadastros) return { ok: false, mensagem: 'Aba cadastros não encontrada' };
+
+  const dadosCad = abaCadastros.getDataRange().getValues();
+  if (dadosCad.length <= 1) return { ok: false, mensagem: 'Nenhum cadastro encontrado' };
+
+  const cabecalho = dadosCad.shift();
+  const idxId = cabecalho.indexOf('id');
+
+  const restantes = dadosCad.filter(linha => linha[idxId] !== id);
+
+  abaCadastros.clearContents();
+  abaCadastros.appendRow(cabecalho);
+  if (restantes.length > 0) {
+    abaCadastros.getRange(2, 1, restantes.length, restantes[0].length).setValues(restantes);
+  }
+
+  return { ok: true };
+}

@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Festa Escolar — Cadastro de Barracas</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root { --radius: 1.25rem; }
+    body {
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell,
+        "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";
+    }
+    .card { border-radius: var(--radius); }
+    .btn { border-radius: 0.9rem; }
+    .modal-bg { background: rgba(15, 23, 42, 0.7); }
+    @media print {
+      #visaoPublica, #acoesAdmin { display: none !important; }
+      #visaoAdmin { padding: 0 !important; }
+      table { font-size: 12px; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen">
+  <div id="app" class="max-w-6xl mx-auto p-4 sm:p-6 lg:p-10">
+    <header class="flex items-center justify-between gap-4 mb-6">
+      <h1 class="text-2xl sm:text-3xl font-bold text-slate-800">Festa Escolar — Cadastro de Barracas</h1>
+      <nav class="flex gap-2 text-sm">
+        <a href="#/" class="px-3 py-2 rounded-lg bg-white shadow hover:shadow-md">Público</a>
+        <a href="#/admin" class="px-3 py-2 rounded-lg bg-white shadow hover:shadow-md">Admin</a>
+      </nav>
+    </header>
+
+    <!-- Visão Pública -->
+    <section id="visaoPublica" class="space-y-6"></section>
+
+    <!-- Visão Admin -->
+    <section id="visaoAdmin" class="hidden">
+      <div id="acoesAdmin" class="flex items-center gap-3 mb-4">
+        <button id="btnAtualizarAdmin" class="btn px-4 py-2 bg-slate-800 text-white hover:bg-slate-700">Atualizar</button>
+        <button id="btnImprimir" class="btn px-4 py-2 bg-white shadow hover:shadow-md">Imprimir relatório</button>
+        <button id="btnExportarCSV" class="btn px-4 py-2 bg-white shadow hover:shadow-md">Exportar CSV</button>
+      </div>
+      <div class="bg-white shadow rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="min-w-full text-left text-sm">
+            <thead class="bg-slate-100 text-slate-700">
+              <tr>
+                <th class="px-4 py-3">ID</th>
+                <th class="px-4 py-3">Nome</th>
+                <th class="px-4 py-3">Atendimento</th>
+                <th class="px-4 py-3">Turma</th>
+                <th class="px-4 py-3">Barraca</th>
+                <th class="px-4 py-3">Turno</th>
+                <th class="px-4 py-3">Criado em</th>
+                <th class="px-4 py-3">Ações</th>
+              </tr>
+            </thead>
+            <tbody id="tabelaAdminCorpo" class="divide-y"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Modal -->
+  <div id="modal" class="fixed inset-0 hidden items-center justify-center p-4 modal-bg">
+    <div class="bg-white w-full max-w-lg rounded-2xl shadow-xl p-6 relative">
+      <button id="modalFechar" class="absolute right-3 top-3 text-slate-400 hover:text-slate-600">✕</button>
+      <h2 class="text-xl font-semibold text-slate-800 mb-4">Cadastro de Funcionário</h2>
+      <form id="formCadastro" class="space-y-4">
+        <div>
+          <label class="block text-sm text-slate-600">Nome completo</label>
+          <input id="inpNome" class="w-full mt-1 px-3 py-2 rounded-xl border" placeholder="Ex: João da Silva" required />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-sm text-slate-600">Atendimento</label>
+            <input id="inpAtendimento" class="w-full mt-1 px-3 py-2 rounded-xl border" placeholder="Ex: Ed. Física" required />
+          </div>
+          <div>
+            <label class="block text-sm text-slate-600">Turma</label>
+            <input id="inpTurma" class="w-full mt-1 px-3 py-2 rounded-xl border" placeholder="Ex: EF4M" required />
+          </div>
+        </div>
+        <div>
+          <label class="block text-sm text-slate-600">Turno</label>
+          <div id="opcoesTurno" class="flex flex-wrap gap-2 mt-1"></div>
+        </div>
+        <div class="flex items-center justify-end gap-3 pt-2">
+          <button type="button" id="btnCancelar" class="btn px-4 py-2 bg-white shadow hover:shadow-md">Cancelar</button>
+          <button type="submit" class="btn px-4 py-2 bg-emerald-600 text-white hover:bg-emerald-500">Salvar</button>
+        </div>
+        <p id="timerBloqueio" class="text-xs text-slate-500"></p>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    // ======= Estado & Configurações =======
+    const estado = {
+      config: null,
+      resumo: null,
+      selecionado: null, // { barracaId, nomeBarraca, turnoId }
+      bloqueio: null,    // { chave, clienteId, expiraEm }
+      cadastros: []
+    };
+
+    const clienteId = (() => {
+      const chave = 'fe-cliente-id';
+      let valor = localStorage.getItem(chave);
+      if (!valor) {
+        valor = crypto.randomUUID();
+        localStorage.setItem(chave, valor);
+      }
+      return valor;
+    })();
+
+    async function carregarConfig() {
+      try {
+        const resposta = await fetch('config.json');
+        if (!resposta.ok) throw new Error('Arquivo config.json ausente');
+        estado.config = await resposta.json();
+      } catch (e) {
+        estado.config = {
+          urlScript: '',
+          vagasPorTurno: 4,
+          turnos: [
+            { id: 't1', rotulo: '14:00–19:00' },
+            { id: 't2', rotulo: '16:30–21:30' }
+          ],
+          barracas: [
+            { id: 'cachorro-quente', nome: 'Cachorro-quente', cor: '#ef4444' },
+            { id: 'milho', nome: 'Milho', cor: '#22c55e' }
+          ]
+        };
+        console.warn('Usando configuração padrão. Crie config.json para produção.');
+      }
+    }
+
+    // ======= Helpers API =======
+    function qs(params) {
+      return new URLSearchParams(params).toString();
+    }
+
+    async function apiGet(acao, params = {}) {
+      const url = `${estado.config.urlScript}?function=${encodeURIComponent(acao)}${Object.keys(params).length ? '&' + qs(params) : ''}`;
+      const res = await fetch(url, { method: 'GET' });
+      if (!res.ok) throw new Error('Falha na requisição GET');
+      return res.json();
+    }
+
+    async function apiPost(carga) {
+      const res = await fetch(estado.config.urlScript, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(carga),
+      });
+      if (!res.ok) throw new Error('Falha na requisição POST');
+      return res.json();
+    }
+
+    // ======= Renderizar público =======
+    function renderizarPublico() {
+      const raiz = document.getElementById('visaoPublica');
+      raiz.innerHTML = '';
+
+      const grid = document.createElement('div');
+      grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5';
+
+      for (const barraca of estado.config.barracas) {
+        const resumoBarraca = estado.resumo?.[barraca.id] || {};
+        const cheioTodos = estado.config.turnos.every(
+          (t) => (resumoBarraca[t.id]?.restantes ?? estado.config.vagasPorTurno) <= 0
+        );
+
+        const card = document.createElement('div');
+        card.className = 'card bg-white shadow hover:shadow-lg transition p-5 border';
+        card.style.borderTop = `6px solid ${barraca.cor}`;
+
+        const titulo = document.createElement('h3');
+        titulo.className = 'text-lg font-bold text-slate-800 flex items-center justify-between';
+        titulo.innerHTML = `<span>${barraca.nome}</span>` + (cheioTodos ? `<span class="text-xs px-2 py-1 rounded bg-slate-100 text-slate-600">Lotado</span>` : '');
+        card.appendChild(titulo);
+
+        const containerTurnos = document.createElement('div');
+        containerTurnos.className = 'mt-3 space-y-3';
+
+        for (const turno of estado.config.turnos) {
+          const dados = resumoBarraca[turno.id] || { restantes: estado.config.vagasPorTurno, ocupantes: [] };
+          const desabilitado = dados.restantes <= 0;
+
+          const linha = document.createElement('div');
+          linha.className = 'p-3 rounded-xl border bg-slate-50';
+
+          const cabecalho = document.createElement('div');
+          cabecalho.className = 'flex items-center justify-between';
+          cabecalho.innerHTML = `
+            <div class="font-semibold text-slate-700">${turno.rotulo}</div>
+            <div class="text-sm ${desabilitado ? 'text-rose-600' : 'text-emerald-600'}">${desabilitado ? 'Sem vagas' : `${dados.restantes} vaga(s) livre(s)`}</div>
+          `;
+          linha.appendChild(cabecalho);
+
+          const lista = document.createElement('ul');
+          lista.className = 'mt-2 list-disc list-inside text-slate-700 text-sm min-h-[1rem]';
+          for (const nome of dados.ocupantes) {
+            const li = document.createElement('li');
+            li.textContent = nome;
+            lista.appendChild(li);
+          }
+          linha.appendChild(lista);
+
+          const botao = document.createElement('button');
+          botao.className = `mt-2 btn px-3 py-2 ${desabilitado ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-slate-800 text-white hover:bg-slate-700'}`;
+          botao.textContent = desabilitado ? 'Indisponível' : 'Quero trabalhar neste turno';
+          botao.disabled = desabilitado;
+          botao.addEventListener('click', () => aoClicarBarraca(barraca, turno));
+          linha.appendChild(botao);
+
+          containerTurnos.appendChild(linha);
+        }
+
+        card.appendChild(containerTurnos);
+        grid.appendChild(card);
+      }
+
+      raiz.appendChild(grid);
+    }
+
+    // ======= Modal & Bloqueio =======
+    const modal = document.getElementById('modal');
+    const modalFechar = document.getElementById('modalFechar');
+    const btnCancelar = document.getElementById('btnCancelar');
+    const formCadastro = document.getElementById('formCadastro');
+    const opcoesTurno = document.getElementById('opcoesTurno');
+    const timerBloqueio = document.getElementById('timerBloqueio');
+
+    let contagemBloqueio = null;
+
+    function abrirModal() {
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+    function fecharModal() {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      clearInterval(contagemBloqueio);
+      contagemBloqueio = null;
+      timerBloqueio.textContent = '';
+    }
+
+    async function aoClicarBarraca(barraca, turno) {
+      try {
+        // tenta bloquear uma vaga nesse turno
+        const bloqueio = await apiPost({
+          acao: 'bloquear',
+          clienteId,
+          barracaId: barraca.id,
+          turnoId: turno.id,
+          vagasPorTurno: estado.config.vagasPorTurno
+        });
+        if (!bloqueio?.ok) throw new Error(bloqueio?.mensagem || 'Não foi possível bloquear a vaga.');
+        estado.bloqueio = bloqueio; // { chave, clienteId, ttl }
+        estado.selecionado = { barracaId: barraca.id, nomeBarraca: barraca.nome, turnoId: turno.id };
+        renderizarOpcoesTurno(turno.id);
+        iniciarContagemBloqueio(bloqueio.ttl || 90);
+        abrirModal();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    function renderizarOpcoesTurno(turnoSelecionadoId) {
+      opcoesTurno.innerHTML = '';
+      for (const t of estado.config.turnos) {
+        const label = document.createElement('label');
+        label.className = 'inline-flex items-center gap-2 px-3 py-2 rounded-xl border';
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'turno';
+        input.value = t.id;
+        input.checked = t.id === turnoSelecionadoId;
+        label.appendChild(input);
+        label.appendChild(document.createTextNode(' ' + t.rotulo));
+        opcoesTurno.appendChild(label);
+      }
+    }
+
+    function iniciarContagemBloqueio(ttl) {
+      let restante = ttl;
+      timerBloqueio.textContent = `A vaga está reservada por ${restante}s.`;
+      contagemBloqueio = setInterval(() => {
+        restante -= 1;
+        timerBloqueio.textContent = `A vaga está reservada por ${restante}s.`;
+        if (restante <= 0) {
+          clearInterval(contagemBloqueio);
+          contagemBloqueio = null;
+          alert('Tempo da reserva expirou, por favor tente novamente.');
+          fecharModal();
+          carregarResumo();
+        }
+      }, 1000);
+    }
+
+    // ======= Eventos do Formulário =======
+    formCadastro.addEventListener('submit', async (evt) => {
+      evt.preventDefault();
+
+      if (!estado.bloqueio || !estado.selecionado) {
+        alert('Nenhuma vaga reservada. Tente novamente.');
+        fecharModal();
+        return;
+      }
+
+      const nome = document.getElementById('inpNome').value.trim();
+      const atendimento = document.getElementById('inpAtendimento').value.trim();
+      const turma = document.getElementById('inpTurma').value.trim();
+      const turnoEscolhido = formCadastro.turno.value;
+
+      if (!nome || !atendimento || !turma || !turnoEscolhido) {
+        alert('Preencha todos os campos.');
+        return;
+      }
+
+      try {
+        const resposta = await apiPost({
+          acao: 'salvar',
+          bloqueioChave: estado.bloqueio.chave,
+          clienteId,
+          nome,
+          atendimento,
+          turma,
+          barracaId: estado.selecionado.barracaId,
+          turnoId: turnoEscolhido
+        });
+        if (!resposta?.ok) throw new Error(resposta?.mensagem || 'Erro ao salvar cadastro.');
+
+        alert('Cadastro realizado com sucesso!');
+        fecharModal();
+        carregarResumo();
+      } catch (e) {
+        alert(e.message);
+      }
+    });
+
+    btnCancelar.addEventListener('click', () => {
+      fecharModal();
+      if (estado.bloqueio) {
+        apiPost({ acao: 'liberar', bloqueioChave: estado.bloqueio.chave, clienteId }).catch(() => {});
+        estado.bloqueio = null;
+      }
+    });
+
+    modalFechar.addEventListener('click', btnCancelar.click);
+
+    // ======= Carregar dados =======
+    async function carregarResumo() {
+      try {
+        const dados = await apiGet('resumo');
+        estado.resumo = dados;
+        renderizarPublico();
+      } catch (e) {
+        alert('Falha ao carregar dados.');
+      }
+    }
+
+    // ======= Visão Admin =======
+    const btnAtualizarAdmin = document.getElementById('btnAtualizarAdmin');
+    const btnImprimir = document.getElementById('btnImprimir');
+    const btnExportarCSV = document.getElementById('btnExportarCSV');
+    const tabelaAdminCorpo = document.getElementById('tabelaAdminCorpo');
+    const visaoPublica = document.getElementById('visaoPublica');
+    const visaoAdmin = document.getElementById('visaoAdmin');
+
+    window.addEventListener('hashchange', () => {
+      if (location.hash === '#/admin') {
+        visaoPublica.classList.add('hidden');
+        visaoAdmin.classList.remove('hidden');
+        carregarCadastrosAdmin();
+      } else {
+        visaoPublica.classList.remove('hidden');
+        visaoAdmin.classList.add('hidden');
+      }
+    });
+
+    async function carregarCadastrosAdmin() {
+      try {
+        const dados = await apiGet('listarCadastros');
+        estado.cadastros = dados || [];
+        renderizarTabelaAdmin();
+      } catch {
+        alert('Falha ao carregar cadastros.');
+      }
+    }
+
+    function renderizarTabelaAdmin() {
+      tabelaAdminCorpo.innerHTML = '';
+      for (const item of estado.cadastros) {
+        const tr = document.createElement('tr');
+        tr.className = 'border-b';
+
+        const tdId = document.createElement('td');
+        tdId.className = 'px-4 py-2';
+        tdId.textContent = item.id || '';
+        tr.appendChild(tdId);
+
+        const tdNome = document.createElement('td');
+        tdNome.className = 'px-4 py-2';
+        tdNome.textContent = item.nome || '';
+        tr.appendChild(tdNome);
+
+        const tdAtendimento = document.createElement('td');
+        tdAtendimento.className = 'px-4 py-2';
+        tdAtendimento.textContent = item.atendimento || '';
+        tr.appendChild(tdAtendimento);
+
+        const tdTurma = document.createElement('td');
+        tdTurma.className = 'px-4 py-2';
+        tdTurma.textContent = item.turma || '';
+        tr.appendChild(tdTurma);
+
+        const barraca = estado.config.barracas.find(b => b.id === item.barracaId);
+        const tdBarraca = document.createElement('td');
+        tdBarraca.className = 'px-4 py-2';
+        tdBarraca.textContent = barraca?.nome || item.barracaId || '';
+        tr.appendChild(tdBarraca);
+
+        const turno = estado.config.turnos.find(t => t.id === item.turnoId);
+        const tdTurno = document.createElement('td');
+        tdTurno.className = 'px-4 py-2';
+        tdTurno.textContent = turno?.rotulo || item.turnoId || '';
+        tr.appendChild(tdTurno);
+
+        const tdCriadoEm = document.createElement('td');
+        tdCriadoEm.className = 'px-4 py-2';
+        tdCriadoEm.textContent = item.criadoEm ? new Date(item.criadoEm).toLocaleString('pt-BR') : '';
+        tr.appendChild(tdCriadoEm);
+
+        const tdAcoes = document.createElement('td');
+        tdAcoes.className = 'px-4 py-2';
+
+        const btnExcluir = document.createElement('button');
+        btnExcluir.className = 'btn px-2 py-1 bg-rose-600 text-white rounded hover:bg-rose-500';
+        btnExcluir.textContent = 'Excluir';
+        btnExcluir.addEventListener('click', () => excluirCadastro(item.id));
+        tdAcoes.appendChild(btnExcluir);
+
+        tr.appendChild(tdAcoes);
+        tabelaAdminCorpo.appendChild(tr);
+      }
+    }
+
+    async function excluirCadastro(id) {
+      if (!confirm('Deseja realmente excluir este cadastro?')) return;
+      try {
+        const resposta = await apiPost({ acao: 'excluir', id });
+        if (!resposta?.ok) throw new Error('Erro ao excluir cadastro.');
+        alert('Cadastro excluído com sucesso.');
+        carregarCadastrosAdmin();
+        carregarResumo();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    btnAtualizarAdmin.addEventListener('click', carregarCadastrosAdmin);
+    btnImprimir.addEventListener('click', () => window.print());
+    btnExportarCSV.addEventListener('click', () => {
+      if (!estado.cadastros?.length) {
+        alert('Não há dados para exportar.');
+        return;
+      }
+      const csv = [
+        ['ID', 'Nome', 'Atendimento', 'Turma', 'Barraca', 'Turno', 'Criado Em'],
+        ...estado.cadastros.map(item => [
+          item.id, item.nome, item.atendimento, item.turma,
+          estado.config.barracas.find(b => b.id === item.barracaId)?.nome || item.barracaId,
+          estado.config.turnos.find(t => t.id === item.turnoId)?.rotulo || item.turnoId,
+          item.criadoEm
+        ])
+      ].map(row => row.map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(',')).join('\n');
+
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cadastros_festa_${new Date().toISOString().slice(0,10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+
+    // ======= Inicialização =======
+    async function iniciar() {
+      await carregarConfig();
+      await carregarResumo();
+      if (location.hash === '#/admin') {
+        visaoPublica.classList.add('hidden');
+        visaoAdmin.classList.remove('hidden');
+        carregarCadastrosAdmin();
+      }
+    }
+    iniciar();
+  </script>
+</body>
+</html>
